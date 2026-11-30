@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-
+import { testBackend } from "../services/testBackend";
+import { apiRequest } from "../services/api";
 import {
   ArrowRight,
   BrainCircuit,
@@ -224,6 +225,8 @@ const translations = {
 const serviceIcons = [Globe, CloudSun, Sprout, BrainCircuit];
 
 export default function Home() {
+  const [testing, setTesting] = useState(false);
+  const [backendStatus, setBackendStatus] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Kinyarwanda is the default language for first-time visitors.
@@ -244,6 +247,22 @@ export default function Home() {
   function closeMenu() {
     setMenuOpen(false);
   }
+  const testBackend = async () => {
+    setTesting(true);
+    setBackendStatus("Connecting...");
+
+    try {
+      const result = await apiRequest("/");
+
+      console.log("Backend response:", result);
+      setBackendStatus("Frontend connected to backend successfully!");
+    } catch (error) {
+      console.error("Backend error:", error);
+      setBackendStatus(`Connection failed: ${error.message}`);
+    } finally {
+      setTesting(false);
+    }
+  };
 
   return (
     <div className="public-site">
@@ -307,6 +326,7 @@ export default function Home() {
       </header>
 
       <main>
+        
         <section className="hero-section">
           <div className="hero-copy">
             <div className="eyebrow">

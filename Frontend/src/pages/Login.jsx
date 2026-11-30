@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 
 import { ArrowLeft, Eye, EyeOff, Leaf, LockKeyhole } from "lucide-react";
 
@@ -16,14 +17,11 @@ const translations = {
     backHome: "Subira ku rupapuro rw'itangiriro",
     account: "KONTI YAWE YA AGRINOVA",
     login: "Injira",
-    description:
-      "Koresha imeri cyangwa nimero ya telefoni wandikishije hamwe n'ijambo ry'ibanga.",
-    identifier: "Imeli cyangwa nimero ya telefoni",
-    identifierPlaceholder: "Andika imeli cyangwa nimero ya telefoni",
-    password: "Ijambo ry'ibanga",
-    passwordPlaceholder: "Andika ijambo ry'ibanga",
-    showPassword: "Erekana ijambo ry'ibanga",
-    hidePassword: "Hisha ijambo ry'ibanga",
+  description: "Koresha nimero ya telefoni wandikishije na PIN yawe.",
+identifier: "Nimero ya telefoni",
+identifierPlaceholder: "Andika nimero ya telefoni",
+password: "PIN",
+passwordPlaceholder: "Andika PIN yawe",
     continue: "Komeza",
     message:
       "Ifishi yo kwinjira irateguye, ariko kugenzura konti ntibirahuzwa na sisitemu. Itsinda rishinzwe backend rigomba kubanza gushyiraho uburyo bwo kwemeza abakoresha mbere yuko binjira.",
@@ -47,14 +45,11 @@ const translations = {
     backHome: "Back to homepage",
     account: "YOUR AGRINOVA ACCOUNT",
     login: "Log in",
-    description:
-      "Use your registered email address or phone number and password.",
-    identifier: "Email address or phone number",
-    identifierPlaceholder: "Enter email or phone number",
-    password: "Password",
-    passwordPlaceholder: "Enter your password",
-    showPassword: "Show password",
-    hidePassword: "Hide password",
+    description: "Use your registered phone number and PIN.",
+identifier: "Phone number",
+identifierPlaceholder: "Enter your phone number",
+password: "PIN",
+passwordPlaceholder: "Enter your PIN",
     continue: "Continue",
     message:
       "The login interface is ready, but account verification is not connected yet. The backend team must implement authentication before users can sign in.",
@@ -70,6 +65,11 @@ const translations = {
 };
 
 export default function Login() {
+  const { login } = useAuth();
+  const navigate = useNavigate();
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -90,9 +90,36 @@ export default function Login() {
     localStorage.setItem("agrinova-language", selectedLanguage);
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    setMessage(t.message);
+
+    setMessage("");
+    setError("");
+    setSubmitting(true);
+
+    try {
+      const result = await login(identifier, password);
+
+      if (!result.success) {
+        setError(result.message);
+        return;
+      }
+
+      console.log("Login successful!");
+      console.log("Backend login response:", result.backendResponse);
+
+      setMessage(language === "rw" ? "Winjiye neza!" : "Login successful!");
+
+      if (result.role === "admin") {
+        navigate("/admin/dashboard");
+      } else {
+        navigate("/farmer/dashboard");
+      }
+    } catch (err) {
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -183,14 +210,27 @@ export default function Login() {
               </button>
             </div>
 
-            <button className="button auth-submit" type="submit">
-              {t.continue}
+            <button
+              className="button auth-submit"
+              type="submit"
+              disabled={submitting}
+            >
+              {submitting
+                ? language === "rw"
+                  ? "Tegereza..."
+                  : "Please wait..."
+                : t.continue}
             </button>
           </form>
 
           {message && (
             <div className="form-notice" role="status">
               {message}
+            </div>
+          )}
+          {error && (
+            <div className="form-notice" role="alert">
+              {error}
             </div>
           )}
 

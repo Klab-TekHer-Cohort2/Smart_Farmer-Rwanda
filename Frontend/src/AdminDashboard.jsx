@@ -1,3 +1,18 @@
+
+import {
+  getFarmers,
+  getFarmer,
+  createFarmer,
+  updateFarmer,
+  deactivateFarmer,
+  reactivateFarmer,
+  getAdminParcels,
+  createAdminParcel,
+  updateAdminParcel,
+  deleteAdminParcel,
+  getAdminParcel,
+  getFarmerParcels,
+} from "./services/adminApi";
 import {
   useState,
   useEffect,
@@ -6,7 +21,7 @@ import {
   cloneElement,
 } from "react";
 import { useAuth } from "./context/AuthContext";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   Users,
@@ -51,6 +66,8 @@ import {
   BarChart3,
   Cloud,
   Sprout as SproutIcon,
+  Pencil,
+  LogOut,
 } from "lucide-react";
 
 import "./App.css";
@@ -551,7 +568,7 @@ const interfaceTranslationsRw = {
   "e.g. Beans": "Urugero: ibishyimbo",
   "Save parcel": "Bika umurima",
   Cancel: "Hagarika",
-  "New records are saved in this page's temporary state only.":
+  "New records are saved to the registry.":
     "Amakuru mashya abikwa muri iyi paji by'agateganyo gusa.",
   "Search UPI, farmer, district...":
     "Shakisha UPI, umuhinzi cyangwa akarere...",
@@ -904,9 +921,41 @@ function readAdminStorage(key, fallback) {
     return fallback;
   }
 }
-
+function formatBackendFarmer(farmer) {
+  return {
+    id: farmer.farmer_id,
+    name: farmer.full_name || "Unnamed farmer",
+    phone: farmer.phone_number || "Not provided",
+    district: "Not provided",
+    language:
+      farmer.preferred_language === "rw"
+        ? "Kinyarwanda"
+        : "English",
+    preferredLanguage: farmer.preferred_language || "rw",
+    phoneVerified: farmer.phone_verified,
+    parcels: 0,
+    status: farmer.is_active ? "Active" : "Inactive",
+    joined: "Not provided",
+    source: "Backend",
+  };
+}
 function AdminDashboard() {
-  const { farmers: registeredAccounts = [] } = useAuth();
+  const { farmers: registeredAccounts = [], logout } = useAuth();
+const [apiFarmers, setApiFarmers] = useState([]);
+const [farmersLoading, setFarmersLoading] = useState(false);
+const [farmersError, setFarmersError] = useState("");
+const [farmerActionLoading, setFarmerActionLoading] = useState(false);
+const [farmerActionError, setFarmerActionError] = useState("");
+const [isEditingFarmer, setIsEditingFarmer] = useState(false);
+
+const [editFarmer, setEditFarmer] = useState({
+  full_name: "",
+  phone_number: "",
+  preferred_language: "rw",
+});
+  const navigate = useNavigate();
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const [activePage, setActivePage] = useState("Dashboard");
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -940,22 +989,37 @@ function AdminDashboard() {
   const [newFarmerName, setNewFarmerName] = useState("");
   const [newFarmerPhone, setNewFarmerPhone] = useState("");
   const [newFarmerDistrict, setNewFarmerDistrict] = useState("");
-  const [newFarmerLanguage, setNewFarmerLanguage] = useState("Kinyarwanda");
+  const [newFarmerLanguage, setNewFarmerLanguage] = useState("rw");
   const [farmerFormError, setFarmerFormError] = useState("");
 
-  const [parcels, setParcels] = useState(() =>
-    readAdminStorage("agrinova_admin_parcels", initialParcels),
-  );
+  const [parcels, setParcels] = useState([]);
+  const [parcelsLoading, setParcelsLoading] = useState(false);
+  const [parcelsError, setParcelsError] = useState("");
   const [parcelSearch, setParcelSearch] = useState("");
-  const [parcelStatus, setParcelStatus] = useState("All");
   const [showAddParcel, setShowAddParcel] = useState(false);
-  const [newParcelUpi, setNewParcelUpi] = useState("");
-  const [newParcelFarmer, setNewParcelFarmer] = useState("F001");
-  const [newParcelDistrict, setNewParcelDistrict] = useState("");
-  const [newParcelSector, setNewParcelSector] = useState("");
-  const [newParcelArea, setNewParcelArea] = useState("");
-  const [newParcelUse, setNewParcelUse] = useState("");
-  const [selectedParcel, setSelectedParcel] = useState(null);
+
+const [newParcelUpi, setNewParcelUpi] = useState("");
+const [newParcelFarmer, setNewParcelFarmer] = useState("");
+const [newParcelName, setNewParcelName] = useState("");
+const [newParcelDistrict, setNewParcelDistrict] = useState("");
+const [newParcelSector, setNewParcelSector] = useState("");
+const [newParcelCell, setNewParcelCell] = useState("");
+const [newParcelVillage, setNewParcelVillage] = useState("");
+const [newParcelArea, setNewParcelArea] = useState("");
+const [newParcelUse, setNewParcelUse] = useState("");
+const [editingParcelId, setEditingParcelId] = useState(null);
+
+const [editParcelForm, setEditParcelForm] = useState({
+  upi: "",
+  parcel_name: "",
+  district: "",
+  sector: "",
+  cell: "",
+  village: "",
+  area_hectares: "",
+});
+const [selectedParcel, setSelectedParcel] = useState(null);
+const [parcelActionLoading, setParcelActionLoading] = useState(false);
   const [soilSearch, setSoilSearch] = useState("");
   const [soilRecords] = useState(initialSoilRecords);
   const [weatherDistrict, setWeatherDistrict] = useState("Kigali");
@@ -980,41 +1044,164 @@ function AdminDashboard() {
     }),
   );
   const [settingsSaved, setSettingsSaved] = useState(false);
+const loadFarmers = async () => {
+  try {
+    setFarmersLoading(true);
+    setFarmersError("");
 
+    const status = farmerStatus.toLowerCase();
+
+    const response = await getFarmers(status);
+
+    if (!Array.isArray(response)) {
+      throw new Error("Unexpected farmer list response.");
+    }
+
+    setApiFarmers(response.map(formatBackendFarmer));
+  } catch (error) {
+    console.error("Could not load farmers:", error);
+    setFarmersError(error.message || "Could not load farmers.");
+  } finally {
+    setFarmersLoading(false);
+  }
+};
+const handleViewFarmer = async (farmer) => {
+  try {
+    setFarmerActionError("");
+    setIsEditingFarmer(false);
+
+    // Show the selected farmer immediately.
+    setSelectedFarmer(farmer);
+
+    // Fetch the latest details from the backend.
+    const response = await getFarmer(farmer.id);
+    const formatted = formatBackendFarmer(response);
+
+    setSelectedFarmer(formatted);
+
+    setEditFarmer({
+      full_name: response.full_name || "",
+      phone_number: response.phone_number || "",
+      preferred_language: response.preferred_language || "rw",
+    });
+  } catch (error) {
+    setFarmerActionError(error.message);
+  }
+};
+
+const handleSaveFarmer = async (event) => {
+  event.preventDefault();
+
+  if (!selectedFarmer) return;
+
+  try {
+    setFarmerActionLoading(true);
+    setFarmerActionError("");
+
+    const response = await updateFarmer(selectedFarmer.id, editFarmer);
+
+    const formatted = formatBackendFarmer(response);
+
+    setSelectedFarmer(formatted);
+
+    setApiFarmers((current) =>
+      current.map((farmer) =>
+        farmer.id === formatted.id ? formatted : farmer,
+      ),
+    );
+
+    setIsEditingFarmer(false);
+    await loadFarmers();
+  } catch (error) {
+    setFarmerActionError(error.message);
+  } finally {
+    setFarmerActionLoading(false);
+  }
+};
+
+const handleToggleFarmerStatus = async () => {
+  if (!selectedFarmer) return;
+
+  try {
+    setFarmerActionLoading(true);
+    setFarmerActionError("");
+
+    const response =
+      selectedFarmer.status === "Active"
+        ? await deactivateFarmer(selectedFarmer.id)
+        : await reactivateFarmer(selectedFarmer.id);
+
+    const formatted = formatBackendFarmer(response);
+
+    setSelectedFarmer(formatted);
+
+    setApiFarmers((current) =>
+      current.map((farmer) =>
+        farmer.id === formatted.id ? formatted : farmer,
+      ),
+    );
+
+    await loadFarmers();
+  } catch (error) {
+    setFarmerActionError(error.message);
+  } finally {
+    setFarmerActionLoading(false);
+  }
+};
+
+useEffect(() => {
+  loadFarmers();
+}, [farmerStatus]);
   // Combine real prototype registrations with farmers added by the admin.
   // Passwords are deliberately excluded from the dashboard view model.
-  const registeredFarmers = registeredAccounts.map((account) => ({
-    id: account.id,
-    name: account.name || "Unnamed farmer",
-    phone: account.phone || "Not provided",
-    email: account.email || "Not provided",
-    district: account.district || "Not provided",
-    language: account.language || "Kinyarwanda",
-    parcels: 0,
-    status: "Active",
-    joined: account.createdAt
-      ? new Date(account.createdAt).toLocaleDateString("en-GB")
-      : "Registered account",
-    source: "Registration",
-  }));
+  const allFarmers = apiFarmers.map((farmer) => ({
+  ...farmer,
+  parcels:
+    parcels.filter(
+      (farmParcel) => farmParcel.farmerId === farmer.id
+    ).length || 0,
+}));
+const loadAdminParcels = async () => {
+  try {
+    setParcelsLoading(true);
+    setParcelsError("");
 
-  const allFarmers = [...registeredFarmers, ...farmers].map((farmer) => ({
-    ...farmer,
-    parcels:
-      parcels.filter((farmParcel) => farmParcel.farmerId === farmer.id)
-        .length ||
-      farmer.parcels ||
-      0,
-  }));
+    const response = await getAdminParcels();
 
-  // Keep admin-created demo records available after a page refresh.
-  useEffect(() => {
-    localStorage.setItem("agrinova_admin_farmers", JSON.stringify(farmers));
-  }, [farmers]);
+    if (!response || !Array.isArray(response.data)) {
+      throw new Error("Unexpected parcel list response.");
+    }
 
-  useEffect(() => {
-    localStorage.setItem("agrinova_admin_parcels", JSON.stringify(parcels));
-  }, [parcels]);
+    const formattedParcels = response.data.map((parcel) => ({
+      id: parcel.parcel_id,
+      upi: parcel.upi || "Not provided",
+      farmerId: parcel.farmer_id,
+      farmer: "Farmer not found",
+      name: parcel.parcel_name || "Unnamed parcel",
+      district: parcel.district || "Not provided",
+      sector: parcel.sector || "Not provided",
+      cell: parcel.cell || "Not provided",
+      village: parcel.village || "Not provided",
+      area: parcel.area_hectares ?? null,
+      latitude: parcel.latitude ?? null,
+      longitude: parcel.longitude ?? null,
+      locationPrecision: parcel.location_precision || "Not provided",
+      landUse: "Not provided",
+      status: "Not tracked",
+    }));
+
+    setParcels(formattedParcels);
+
+    console.log("Admin parcels loaded:", formattedParcels);
+  } catch (error) {
+    console.error("Could not load admin parcels:", error);
+    setParcelsError(error.message || "Could not load parcels.");
+  } finally {
+    setParcelsLoading(false);
+  }
+};
+  
+  
 
   useEffect(() => {
     localStorage.setItem(
@@ -1022,6 +1209,34 @@ function AdminDashboard() {
       JSON.stringify(assessments),
     );
   }, [assessments]);
+
+useEffect(() => {
+  const loadAdminData = async () => {
+    await loadFarmers();
+    await loadAdminParcels();
+  };
+
+  loadAdminData();
+}, []);
+
+useEffect(() => {
+  if (apiFarmers.length === 0 || parcels.length === 0) {
+    return;
+  }
+
+  setParcels((currentParcels) =>
+    currentParcels.map((parcel) => {
+      const farmer = apiFarmers.find(
+        (item) => item.id === parcel.farmerId
+      );
+
+      return {
+        ...parcel,
+        farmer: farmer?.name || "Farmer not found",
+      };
+    })
+  );
+}, [apiFarmers, parcels.length]);
 
   const [formError, setFormError] = useState("");
 
@@ -1078,6 +1293,18 @@ function AdminDashboard() {
     setLanguage(nextLanguage);
 
     localStorage.setItem("agrinova-language", nextLanguage);
+  };
+
+  const handleLogout = async () => {
+    try {
+      setLoggingOut(true);
+
+      await logout();
+
+      navigate("/login", { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const handleOpenAssessment = () => {
@@ -1385,55 +1612,94 @@ function AdminDashboard() {
     </>
   );
 
-  const filteredFarmers = allFarmers.filter((farmer) => {
-    const query = farmerSearch.toLowerCase();
-    const matchesSearch =
-      farmer.name.toLowerCase().includes(query) ||
-      farmer.phone.toLowerCase().includes(query) ||
-      farmer.district.toLowerCase().includes(query);
-    const matchesStatus =
-      farmerStatus === "All" || farmer.status === farmerStatus;
-    return matchesSearch && matchesStatus;
-  });
+const filteredFarmers = allFarmers.filter((farmer) => {
+  const query = farmerSearch.toLowerCase();
 
-  const handleAddFarmer = (event) => {
-    event.preventDefault();
-    if (
-      !newFarmerName.trim() ||
-      !newFarmerPhone.trim() ||
-      !newFarmerDistrict.trim()
-    ) {
-      setFarmerFormError(
-        language === "rw"
-          ? "Uzuza imyanya yose isabwa."
-          : "Please complete all required fields.",
-      );
-      return;
-    }
-    const nextFarmer = {
-      id: `F${String(farmers.length + 1).padStart(3, "0")}`,
-      name: newFarmerName.trim(),
-      phone: newFarmerPhone.trim(),
-      district: newFarmerDistrict.trim(),
-      language: newFarmerLanguage,
-      parcels: 0,
-      status: "Pending",
-      joined: new Date().toLocaleDateString(
-        language === "rw" ? "rw-RW" : "en-GB",
-        { day: "2-digit", month: "short", year: "numeric" },
-      ),
-    };
-    setFarmers((current) => [nextFarmer, ...current]);
-    setNewFarmerName("");
-    setNewFarmerPhone("");
-    setNewFarmerDistrict("");
-    setNewFarmerLanguage("Kinyarwanda");
-    setFarmerFormError("");
-    setShowAddFarmer(false);
-  };
+  return (
+    farmer.name.toLowerCase().includes(query) ||
+    farmer.phone.toLowerCase().includes(query) ||
+    farmer.id.toLowerCase().includes(query)
+  );
+});
+
+ const handleAddFarmer = async (event) => {
+   event.preventDefault();
+
+   // Check the fields accepted by the backend
+   if (!newFarmerName.trim() || !newFarmerPhone.trim()) {
+     setFarmerFormError(
+       language === "rw"
+         ? "Uzuza amazina na nimero ya telefoni."
+         : "Please enter the farmer's name and phone number.",
+     );
+     return;
+   }
+
+   try {
+     setFarmerActionLoading(true);
+     setFarmerFormError("");
+
+     // Send the farmer information to the backend
+     const response = await createFarmer({
+       full_name: newFarmerName.trim(),
+       phone_number: newFarmerPhone.trim(),
+       preferred_language: newFarmerLanguage,
+     });
+
+     console.log("Farmer created successfully:", response);
+
+     // Clear the form
+     setNewFarmerName("");
+     setNewFarmerPhone("");
+     setNewFarmerLanguage("rw");
+     setNewFarmerDistrict("");
+     setShowAddFarmer(false);
+
+     // Reload the real farmer list from the backend
+     await loadFarmers();
+   } catch (error) {
+     console.error("Could not create farmer:", error);
+
+     setFarmerFormError(
+       error.message ||
+         (language === "rw"
+           ? "Ntibyashobotse kwandikisha umuhinzi."
+           : "Could not register farmer."),
+     );
+   } finally {
+     setFarmerActionLoading(false);
+   }
+ };
 
   const renderFarmers = () => (
     <section style={{ display: "grid", gap: "20px" }}>
+      {farmersLoading && (
+        <p style={{ color: "#52675a" }}>
+          {language === "rw"
+            ? "Turimo gushaka amakuru y'abahinzi..."
+            : "Loading farmers..."}
+        </p>
+      )}
+
+      {farmersError && (
+        <div
+          style={{
+            background: "#fff0f0",
+            color: "#b42318",
+            padding: "12px",
+            borderRadius: "8px",
+          }}
+        >
+          {farmersError}
+          <button
+            className="text-button"
+            onClick={loadFarmers}
+            style={{ marginLeft: "10px" }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       <div className="stats-grid">
         {[
           {
@@ -1447,10 +1713,8 @@ function AdminDashboard() {
             icon: CheckCircle,
           },
           {
-            label:
-              language === "rw" ? "Zitegereje kwemezwa" : "Pending accounts",
-            value: allFarmers.filter((f) => f.status === "Pending").length,
-            icon: Info,
+            label: language === "rw" ? "Konti zidakora" : "Inactive accounts",
+            value: allFarmers.filter((f) => f.status === "Inactive").length,
           },
           {
             label: language === "rw" ? "Imirima yose" : "Total parcels",
@@ -1461,14 +1725,14 @@ function AdminDashboard() {
             icon: Map,
           },
         ].map((stat) => {
-          const Icon = stat.icon;
+          const Icon = stat.icon || Info;
           return (
             <div className="stat-card" key={stat.label}>
               <div className="stat-top">
                 <div className="stat-icon green">
                   <Icon size={20} />
                 </div>
-                <span className="stat-note">DEMO</span>
+                <span className="stat-note">API</span>
               </div>
               <p className="stat-title">{stat.label}</p>
               <h3>{stat.value}</h3>
@@ -1507,15 +1771,44 @@ function AdminDashboard() {
                 : "Search, review and manage farmer records."}
             </p>
           </div>
+          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+            <button
+              className="primary-button"
+              onClick={() => {
+                setShowAddFarmer(!showAddFarmer);
+                setFarmerFormError("");
+              }}
+            >
+              <UserPlus size={17} />
+              {language === "rw" ? "Andikisha umuhinzi" : "Add farmer"}
+            </button>
+
+            <button
+              className="primary-button"
+              onClick={loadFarmers}
+              disabled={farmersLoading}
+            >
+              <RefreshCw size={17} />
+              {farmersLoading
+                ? "Refreshing..."
+                : language === "rw"
+                  ? "Kuvugurura"
+                  : "Refresh farmers"}
+            </button>
+          </div>{" "}
           <button
             className="primary-button"
-            onClick={() => {
-              setShowAddFarmer(!showAddFarmer);
-              setFarmerFormError("");
-            }}
+            onClick={loadFarmers}
+            disabled={farmersLoading}
           >
-            <UserPlus size={17} />{" "}
-            {language === "rw" ? "Ongeramo umuhinzi" : "Add farmer"}
+            <RefreshCw size={17} />
+            {farmersLoading
+              ? language === "rw"
+                ? "Birategereje..."
+                : "Refreshing..."
+              : language === "rw"
+                ? "Kuvugurura"
+                : "Refresh farmers"}
           </button>
         </div>
 
@@ -1648,11 +1941,13 @@ function AdminDashboard() {
             <option value="All">
               {language === "rw" ? "Konti zose" : "All statuses"}
             </option>
+
             <option value="Active">
-              {language === "rw" ? "Irakora" : "Active"}
+              {language === "rw" ? "Zikora" : "Active"}
             </option>
-            <option value="Pending">
-              {language === "rw" ? "Itegereje" : "Pending"}
+
+            <option value="Inactive">
+              {language === "rw" ? "Zidakora" : "Inactive"}
             </option>
           </select>
         </div>
@@ -1763,7 +2058,7 @@ function AdminDashboard() {
                   <td style={{ padding: "14px 12px" }}>
                     <button
                       className="text-button"
-                      onClick={() => setSelectedFarmer(farmer)}
+                      onClick={() => handleViewFarmer(farmer)}
                     >
                       <Eye size={15} /> {language === "rw" ? "Reba" : "View"}
                     </button>
@@ -1896,6 +2191,130 @@ function AdminDashboard() {
                 </strong>
               </div>
             ))}
+            {farmerActionError && (
+              <p style={{ color: "#b42318", fontSize: "13px" }}>
+                {farmerActionError}
+              </p>
+            )}
+
+            {isEditingFarmer && (
+              <form
+                onSubmit={handleSaveFarmer}
+                style={{
+                  marginTop: "20px",
+                  display: "grid",
+                  gap: "14px",
+                }}
+              >
+                <label style={fieldLabelStyle}>
+                  {language === "rw" ? "Amazina yose" : "Full name"}
+                  <input
+                    required
+                    value={editFarmer.full_name}
+                    onChange={(e) =>
+                      setEditFarmer({
+                        ...editFarmer,
+                        full_name: e.target.value,
+                      })
+                    }
+                    style={fieldStyle}
+                  />
+                </label>
+
+                <label style={fieldLabelStyle}>
+                  {language === "rw" ? "Nimero ya telefoni" : "Phone number"}
+                  <input
+                    required
+                    value={editFarmer.phone_number}
+                    onChange={(e) =>
+                      setEditFarmer({
+                        ...editFarmer,
+                        phone_number: e.target.value,
+                      })
+                    }
+                    style={fieldStyle}
+                  />
+                </label>
+
+                <label style={fieldLabelStyle}>
+                  {language === "rw" ? "Ururimi akunda" : "Preferred language"}
+                  <select
+                    value={editFarmer.preferred_language}
+                    onChange={(e) =>
+                      setEditFarmer({
+                        ...editFarmer,
+                        preferred_language: e.target.value,
+                      })
+                    }
+                    style={fieldStyle}
+                  >
+                    <option value="rw">Kinyarwanda</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+
+                <button
+                  className="primary-button"
+                  type="submit"
+                  disabled={farmerActionLoading}
+                >
+                  <Plus size={17} />
+                  {farmerActionLoading
+                    ? "Creating..."
+                    : language === "rw"
+                      ? "Bika umuhinzi"
+                      : "Create farmer"}
+                </button>
+              </form>
+            )}
+
+            <div
+              style={{
+                display: "grid",
+                gap: "10px",
+                marginTop: "22px",
+              }}
+            >
+              {!isEditingFarmer && (
+                <button
+                  className="primary-button"
+                  onClick={() => {
+                    setEditFarmer({
+                      full_name: selectedFarmer.name,
+                      phone_number: selectedFarmer.phone,
+                      preferred_language:
+                        selectedFarmer.preferredLanguage || "rw",
+                    });
+                    setFarmerActionError("");
+                    setIsEditingFarmer(true);
+                  }}
+                >
+                  <Save size={16} />
+                  {language === "rw" ? "Hindura amakuru" : "Edit farmer"}
+                </button>
+              )}
+
+              <button
+                className="text-button"
+                onClick={handleToggleFarmerStatus}
+                disabled={farmerActionLoading}
+                style={{
+                  color:
+                    selectedFarmer.status === "Active" ? "#b42318" : "#247343",
+                }}
+              >
+                {farmerActionLoading
+                  ? "Please wait..."
+                  : selectedFarmer.status === "Active"
+                    ? language === "rw"
+                      ? "Hagarika konti"
+                      : "Deactivate account"
+                    : language === "rw"
+                      ? "Ongera ukore konti"
+                      : "Reactivate account"}
+              </button>
+            </div>
+
             <p
               style={{ marginTop: "20px", color: "#718078", fontSize: "12px" }}
             >
@@ -2275,81 +2694,234 @@ function AdminDashboard() {
     borderBottom: "1px solid #edf1ed",
   };
 
-  const handleAddParcel = (e) => {
-    e.preventDefault();
-    const farmer = allFarmers.find((item) => item.id === newParcelFarmer);
-    if (
-      !farmer ||
-      !newParcelUpi.trim() ||
-      !newParcelDistrict.trim() ||
-      !newParcelArea.trim()
-    )
-      return;
-    const record = {
-      id: `P${String(parcels.length + 1).padStart(3, "0")}`,
+const handleAddParcel = async (e) => {
+  e.preventDefault();
+
+  const farmer = allFarmers.find((item) => item.id === newParcelFarmer);
+
+  if (
+    !farmer ||
+    !newParcelUpi.trim() ||
+    !newParcelName.trim() ||
+    !newParcelDistrict.trim() ||
+    !newParcelSector.trim() ||
+    !newParcelCell.trim() ||
+    !newParcelVillage.trim() ||
+    !newParcelArea.trim()
+  ) {
+    setParcelsError("Please complete all required parcel fields.");
+    return;
+  }
+
+  const area = Number(newParcelArea);
+
+  if (!Number.isFinite(area) || area <= 0) {
+    setParcelsError("Please enter a valid parcel area.");
+    return;
+  }
+
+  try {
+    setParcelActionLoading(true);
+    setParcelsError("");
+
+    const response = await createAdminParcel({
       upi: newParcelUpi.trim(),
-      farmerId: farmer.id,
-      farmer: farmer.name,
+      parcel_name: newParcelName.trim(),
       district: newParcelDistrict.trim(),
-      sector: newParcelSector.trim() || "Not provided",
-      area: newParcelArea.trim(),
-      landUse: newParcelUse.trim() || "Not provided",
-      status: "Pending",
-    };
-    setParcels((current) => [record, ...current]);
+      sector: newParcelSector.trim(),
+      cell: newParcelCell.trim(),
+      village: newParcelVillage.trim(),
+      area_hectares: area,
+      farmer_id: farmer.id,
+    });
+
+    console.log("Admin parcel created:", response);
+
+    // Clear the form
     setNewParcelUpi("");
+    setNewParcelName("");
+    setNewParcelFarmer("");
     setNewParcelDistrict("");
     setNewParcelSector("");
+    setNewParcelCell("");
+    setNewParcelVillage("");
     setNewParcelArea("");
     setNewParcelUse("");
+
     setShowAddParcel(false);
-  };
+
+    // Refresh parcels from the backend
+    await loadAdminParcels();
+  } catch (error) {
+    console.error("Could not create parcel:", error);
+    setParcelsError(error.message || "Could not create parcel.");
+  } finally {
+    setParcelActionLoading(false);
+  }
+};
+const handleStartEditParcel = (parcel) => {
+  setEditingParcelId(parcel.id);
+
+  setEditParcelForm({
+    upi: parcel.upi === "Not provided" ? "" : parcel.upi,
+    parcel_name: parcel.name || "",
+    district: parcel.district === "Not provided" ? "" : parcel.district,
+    sector: parcel.sector === "Not provided" ? "" : parcel.sector,
+    cell: parcel.cell === "Not provided" ? "" : parcel.cell,
+    village: parcel.village === "Not provided" ? "" : parcel.village,
+    area_hectares: parcel.area ?? "",
+  });
+
+  setParcelsError("");
+};
+const handleUpdateParcel = async (e) => {
+  e.preventDefault();
+
+  const area = Number(editParcelForm.area_hectares);
+
+  if (
+    !editParcelForm.upi.trim() ||
+    !editParcelForm.parcel_name.trim() ||
+    !editParcelForm.district.trim() ||
+    !editParcelForm.sector.trim() ||
+    !editParcelForm.cell.trim() ||
+    !editParcelForm.village.trim() ||
+    !editParcelForm.area_hectares ||
+    !Number.isFinite(area) ||
+    area <= 0
+  ) {
+    setParcelsError("Please complete all required parcel fields.");
+    return;
+  }
+
+  try {
+    setParcelActionLoading(true);
+    setParcelsError("");
+
+    await updateAdminParcel(editingParcelId, {
+      upi: editParcelForm.upi.trim(),
+      parcel_name: editParcelForm.parcel_name.trim(),
+      district: editParcelForm.district.trim(),
+      sector: editParcelForm.sector.trim(),
+      cell: editParcelForm.cell.trim(),
+      village: editParcelForm.village.trim(),
+      area_hectares: area,
+    });
+
+    setEditingParcelId(null);
+
+    await loadAdminParcels();
+
+    console.log("Parcel updated successfully.");
+  } catch (error) {
+    console.error("Could not update parcel:", error);
+    setParcelsError(error.message || "Could not update parcel.");
+  } finally {
+    setParcelActionLoading(false);
+  }
+};
+
+const handleDeleteParcel = async (parcel) => {
+  const confirmed = window.confirm(
+    `Are you sure you want to delete ${parcel.name} (${parcel.id})?`
+  );
+
+  if (!confirmed) return;
+
+  try {
+    setParcelActionLoading(true);
+    setParcelsError("");
+
+    await deleteAdminParcel(parcel.id);
+
+    if (selectedParcel?.id === parcel.id) {
+      setSelectedParcel(null);
+    }
+
+    if (editingParcelId === parcel.id) {
+      setEditingParcelId(null);
+    }
+
+    await loadAdminParcels();
+
+    console.log("Parcel deleted successfully.");
+  } catch (error) {
+    console.error("Could not delete parcel:", error);
+    setParcelsError(error.message || "Could not delete parcel.");
+  } finally {
+    setParcelActionLoading(false);
+  }
+};
+
 
   const renderFarmParcels = () => {
-    const filtered = parcels.filter((p) => {
-      const q = parcelSearch.toLowerCase();
-      return (
-        (!q ||
-          [p.id, p.upi, p.farmer, p.district, p.sector].some((v) =>
-            String(v).toLowerCase().includes(q),
-          )) &&
-        (parcelStatus === "All" || p.status === parcelStatus)
+    const parcelsWithFarmerNames = parcels.map((parcel) => {
+      const matchingFarmer = apiFarmers.find(
+        (farmer) => farmer.id === parcel.farmerId,
       );
+
+      return {
+        ...parcel,
+        farmer: matchingFarmer ? matchingFarmer.name : "Farmer not found",
+      };
     });
+
+    const filtered = parcelsWithFarmerNames.filter((p) => {
+  const query = parcelSearch.toLowerCase();
+
+  return (
+    (p.id || "").toLowerCase().includes(query) ||
+    (p.upi || "").toLowerCase().includes(query) ||
+    (p.farmer || "").toLowerCase().includes(query) ||
+    (p.farmerId || "").toLowerCase().includes(query) ||
+    (p.district || "").toLowerCase().includes(query) ||
+    (p.sector || "").toLowerCase().includes(query)
+  );
+});
     return (
       <section style={{ display: "grid", gap: 20 }}>
         <div className="stats-grid">
           {[
-            { label: "Registered parcels", value: parcels.length, icon: Map },
             {
-              label: "Verified parcels",
-              value: parcels.filter((p) => p.status === "Verified").length,
-              icon: CheckCircle,
-            },
-            {
-              label: "Pending verification",
-              value: parcels.filter((p) => p.status !== "Verified").length,
-              icon: AlertTriangle,
+              label: "Registered parcels",
+              value: parcels.length,
+              icon: Map,
             },
             {
               label: "Total registered area",
-              value: `${parcels.reduce((sum, p) => sum + (parseFloat(p.area) || 0), 0).toFixed(1)} ha`,
+              value: `${parcels
+                .reduce((sum, p) => sum + (Number(p.area) || 0), 0)
+                .toFixed(1)} ha`,
               icon: BarChart3,
             },
+            {
+              label: "Parcels with coordinates",
+              value: parcels.filter(
+                (p) => p.latitude !== null && p.longitude !== null,
+              ).length,
+              icon: MapPin,
+            },
+            {
+              label: "Parcels without coordinates",
+              value: parcels.filter(
+                (p) => p.latitude === null || p.longitude === null,
+              ).length,
+              icon: AlertTriangle,
+            },
           ].map((s) => {
-            const Icon = s.icon;
+            const Icon = s.icon || Info;
             return (
               <div className="stat-card" key={s.label}>
                 <div className="stat-top">
                   <div className="stat-icon green">
                     <Icon size={20} />
                   </div>
-                  <span className="stat-note">DEMO</span>
+                  <span className="stat-note">LIVE DATA</span>
                 </div>
                 <p className="stat-title">{s.label}</p>
                 <h3>{s.value}</h3>
                 <span className="stat-description">
-                  Demonstration records only
+                  Information from registered farm parcels
                 </span>
               </div>
             );
@@ -2406,16 +2978,29 @@ function AdminDashboard() {
               <label>
                 Farmer
                 <select
+                  required
                   value={newParcelFarmer}
                   onChange={(e) => setNewParcelFarmer(e.target.value)}
                   style={fieldStyle}
                 >
-                  {allFarmers.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.id})
+                  <option value="">Select a farmer</option>
+
+                  {allFarmers.map((farmer) => (
+                    <option key={farmer.id} value={farmer.id}>
+                      {farmer.name} ({farmer.id})
                     </option>
                   ))}
                 </select>
+                <label>
+                  Parcel name
+                  <input
+                    required
+                    value={newParcelName}
+                    onChange={(e) => setNewParcelName(e.target.value)}
+                    placeholder="e.g. Main farm"
+                    style={fieldStyle}
+                  />
+                </label>
               </label>
               <label>
                 District
@@ -2437,24 +3022,39 @@ function AdminDashboard() {
                 />
               </label>
               <label>
-                Area
+                Cell
                 <input
                   required
-                  value={newParcelArea}
-                  onChange={(e) => setNewParcelArea(e.target.value)}
-                  placeholder="e.g. 0.8 ha"
+                  value={newParcelCell}
+                  onChange={(e) => setNewParcelCell(e.target.value)}
+                  placeholder="Enter cell"
                   style={fieldStyle}
                 />
               </label>
               <label>
-                Current land use
+                Village
                 <input
-                  value={newParcelUse}
-                  onChange={(e) => setNewParcelUse(e.target.value)}
-                  placeholder="e.g. Beans"
+                  required
+                  value={newParcelVillage}
+                  onChange={(e) => setNewParcelVillage(e.target.value)}
+                  placeholder="Enter village"
                   style={fieldStyle}
                 />
               </label>
+              <label>
+                Area (hectares)
+                <input
+                  required
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={newParcelArea}
+                  onChange={(e) => setNewParcelArea(e.target.value)}
+                  placeholder="e.g. 0.8"
+                  style={fieldStyle}
+                />
+              </label>
+
               <div
                 style={{
                   gridColumn: "1 / -1",
@@ -2463,8 +3063,13 @@ function AdminDashboard() {
                   alignItems: "center",
                 }}
               >
-                <button className="primary-button" type="submit">
-                  <Save size={16} /> Save parcel
+                <button
+                  className="primary-button"
+                  type="submit"
+                  disabled={parcelActionLoading}
+                >
+                  <Save size={16} />
+                  {parcelActionLoading ? "Saving..." : "Save parcel"}
                 </button>
                 <button
                   type="button"
@@ -2476,6 +3081,77 @@ function AdminDashboard() {
                 <span style={mutedText}>
                   New records are saved in this page's temporary state only.
                 </span>
+              </div>
+            </form>
+          )}
+          {editingParcelId && (
+            <form
+              onSubmit={handleUpdateParcel}
+              style={{
+                background: "#f5f8f5",
+                padding: 18,
+                borderRadius: 12,
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))",
+                gap: 12,
+                marginBottom: 18,
+              }}
+            >
+              <h3 style={{ gridColumn: "1 / -1", margin: 0 }}>
+                Edit parcel: {editingParcelId}
+              </h3>
+
+              {[
+                ["upi", "UPI"],
+                ["parcel_name", "Parcel name"],
+                ["district", "District"],
+                ["sector", "Sector"],
+                ["cell", "Cell"],
+                ["village", "Village"],
+                ["area_hectares", "Area (hectares)"],
+              ].map(([field, label]) => (
+                <label key={field}>
+                  {label}
+                  <input
+                    required
+                    type={field === "area_hectares" ? "number" : "text"}
+                    min={field === "area_hectares" ? "0.01" : undefined}
+                    step={field === "area_hectares" ? "0.01" : undefined}
+                    value={editParcelForm[field]}
+                    onChange={(e) =>
+                      setEditParcelForm((current) => ({
+                        ...current,
+                        [field]: e.target.value,
+                      }))
+                    }
+                    style={fieldStyle}
+                  />
+                </label>
+              ))}
+
+              <div
+                style={{
+                  gridColumn: "1 / -1",
+                  display: "flex",
+                  gap: 10,
+                }}
+              >
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={parcelActionLoading}
+                >
+                  <Save size={16} />
+                  {parcelActionLoading ? "Updating..." : "Save changes"}
+                </button>
+
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setEditingParcelId(null)}
+                >
+                  Cancel
+                </button>
               </div>
             </form>
           )}
@@ -2498,33 +3174,34 @@ function AdminDashboard() {
                 placeholder="Search UPI, farmer, district..."
               />
             </div>
-            <select
-              value={parcelStatus}
-              onChange={(e) => setParcelStatus(e.target.value)}
-              style={{
-                ...fieldStyle,
-                width: "auto",
-                minWidth: 170,
-                marginTop: 0,
-              }}
-            >
-              <option>All</option>
-              <option>Verified</option>
-              <option>Pending</option>
-              <option>Needs review</option>
-            </select>
           </div>
           <div style={{ overflowX: "auto" }}>
+            {parcelsLoading && (
+              <p style={mutedText}>Loading registered parcels...</p>
+            )}
+
+            {parcelsError && (
+              <div style={{ color: "#b42318", marginBottom: 12 }}>
+                {parcelsError}
+                <button
+                  className="text-button"
+                  onClick={loadAdminParcels}
+                  style={{ marginLeft: 10 }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             <table style={tableStyle}>
               <thead>
                 <tr>
                   {[
                     "Parcel ID / UPI",
+                    "Parcel name",
                     "Farmer",
                     "District / Sector",
+                    "Cell / Village",
                     "Area",
-                    "Land use",
-                    "Status",
                     "",
                   ].map((x) => (
                     <th style={thStyle} key={x}>
@@ -2544,30 +3221,61 @@ function AdminDashboard() {
                         {p.upi}
                       </span>
                     </td>
+
+                    <td style={tdStyle}>{p.name}</td>
+
                     <td style={tdStyle}>
                       {p.farmer}
                       <div style={{ fontSize: 11, color: "#89958d" }}>
                         {p.farmerId}
                       </div>
                     </td>
+
                     <td style={tdStyle}>
                       {p.district}
                       <div style={{ fontSize: 11, color: "#89958d" }}>
                         {p.sector}
                       </div>
                     </td>
-                    <td style={tdStyle}>{p.area}</td>
-                    <td style={tdStyle}>{p.landUse}</td>
+
                     <td style={tdStyle}>
-                      <span className="demo-label">{p.status}</span>
+                      {p.cell}
+                      <div style={{ fontSize: 11, color: "#89958d" }}>
+                        {p.village}
+                      </div>
                     </td>
+
                     <td style={tdStyle}>
-                      <button
-                        className="text-button"
-                        onClick={() => setSelectedParcel(p)}
+                      {p.area != null ? `${p.area} ha` : "Not provided"}
+                    </td>
+
+                    <td style={tdStyle}>
+                      <div
+                        style={{ display: "flex", gap: 10, flexWrap: "wrap" }}
                       >
-                        <Eye size={15} /> View
-                      </button>
+                        <button
+                          className="text-button"
+                          onClick={() => setSelectedParcel(p)}
+                        >
+                          <Eye size={15} /> View
+                        </button>
+
+                        <button
+                          className="text-button"
+                          onClick={() => handleStartEditParcel(p)}
+                        >
+                          <Pencil size={15} /> Edit
+                        </button>
+
+                        <button
+                          className="text-button"
+                          style={{ color: "#dc2626" }}
+                          disabled={parcelActionLoading}
+                          onClick={() => handleDeleteParcel(p)}
+                        >
+                          <Trash2 size={15} /> Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -2602,12 +3310,22 @@ function AdminDashboard() {
             <p style={mutedText}>UPI: {selectedParcel.upi}</p>
             <div className="stats-grid">
               {[
+                ["Parcel name", selectedParcel.name],
                 ["Registered farmer", selectedParcel.farmer],
+                ["Farmer ID", selectedParcel.farmerId],
                 ["District", selectedParcel.district],
                 ["Sector", selectedParcel.sector],
-                ["Area", selectedParcel.area],
-                ["Land use", selectedParcel.landUse],
-                ["Verification", selectedParcel.status],
+                ["Cell", selectedParcel.cell],
+                ["Village", selectedParcel.village],
+                [
+                  "Area",
+                  selectedParcel.area != null
+                    ? `${selectedParcel.area} ha`
+                    : "Not provided",
+                ],
+                ["Latitude", selectedParcel.latitude ?? "Not available"],
+                ["Longitude", selectedParcel.longitude ?? "Not available"],
+                ["Location precision", selectedParcel.locationPrecision],
               ].map(([a, b]) => (
                 <div
                   key={a}
@@ -2876,7 +3594,7 @@ function AdminDashboard() {
             { label: "Wind speed", value: "12 km/h", icon: Wind },
             { label: "Humidity", value: "68%", icon: Droplets },
           ].map((s) => {
-            const Icon = s.icon;
+            const Icon = s.icon || Info;
             return (
               <div className="stat-card" key={s.label}>
                 <div className="stat-top">
@@ -3450,19 +4168,19 @@ function AdminDashboard() {
             <Sprout size={25} />
           </div>
 
-         <Link to="/" className="brand-home-link">
-           <div>
-             <h2>AgriNova</h2>
-             <span>SMART FARMER RWANDA</span>
-           </div>
-         </Link>
+          <Link to="/" className="brand-home-link">
+            <div>
+              <h2>AgriNova</h2>
+              <span>SMART FARMER RWANDA</span>
+            </div>
+          </Link>
         </div>
 
         <div className="nav-section">
           <p className="nav-label">{t.mainMenu}</p>
 
           {navigation.map((item) => {
-            const Icon = item.icon;
+            const Icon = item.icon || LayoutDashboard;
 
             return (
               <button
@@ -3494,6 +4212,23 @@ function AdminDashboard() {
             <h4>{t.growing}</h4>
             <p>{t.support}</p>
           </div>
+
+          <button
+            className="nav-item"
+            onClick={handleLogout}
+            disabled={loggingOut}
+          >
+            <LogOut size={19} />
+            <span>
+              {loggingOut
+                ? language === "rw"
+                  ? "Turimo gusohoka..."
+                  : "Logging out..."
+                : language === "rw"
+                  ? "Sohoka"
+                  : "Log out"}
+            </span>
+          </button>
 
           <div className="sidebar-footer">
             <div className="avatar">AN</div>

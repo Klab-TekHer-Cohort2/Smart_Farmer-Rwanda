@@ -1,15 +1,7 @@
 import { createContext, useContext, useState } from "react";
+import { apiRequest } from "../services/api";
 
 const AuthContext = createContext(null);
-
-// Temporary administrator account for frontend testing
-const ADMIN_ACCOUNT = {
-  id: "admin-001",
-  name: "AgriNova Administrator",
-  email: "admin@agrinova.rw",
-  password: "Admin123",
-  role: "admin",
-};
 
 export function AuthProvider({ children }) {
   // Restore logged-in user after refreshing the page
@@ -32,110 +24,183 @@ export function AuthProvider({ children }) {
     }
   });
 
-  // Register a new farmer
-  function register(farmerData) {
-    const email = farmerData.email?.trim().toLowerCase();
-
-    if (!farmerData.name || !email || !farmerData.password) {
-      return {
-        success: false,
-        message: "Please complete all required fields.",
-      };
-    }
-
-    const emailAlreadyUsed = farmers.some(
-      (farmer) => farmer.email.toLowerCase() === email,
-    );
-
-    if (email === ADMIN_ACCOUNT.email || emailAlreadyUsed) {
-      return {
-        success: false,
-        message: "This email is already registered.",
-      };
-    }
-
-    const newFarmer = {
-      id: `farmer-${Date.now()}`,
-      ...farmerData,
-      email,
-      role: "farmer",
-    };
-
-    const updatedFarmers = [...farmers, newFarmer];
-
-    setFarmers(updatedFarmers);
-
-    localStorage.setItem("agrinova_farmers", JSON.stringify(updatedFarmers));
-
-    return {
-      success: true,
-      message: "Registration successful. You can now log in.",
-    };
+  // Save authenticated user
+  function saveUser(userData, accessToken) {
+    localStorage.setItem("agrinova_access_token", accessToken);
+    localStorage.setItem("agrinova_user", JSON.stringify(userData));
+    setUser(userData);
   }
 
-  // Login an administrator or farmer
-  function login(identifier, password) {
-    const enteredIdentifier = identifier.trim().toLowerCase();
-
-    // Check administrator account
-    if (
-      enteredIdentifier === ADMIN_ACCOUNT.email &&
-      password === ADMIN_ACCOUNT.password
-    ) {
-      const loggedInAdmin = {
-        id: ADMIN_ACCOUNT.id,
-        name: ADMIN_ACCOUNT.name,
-        email: ADMIN_ACCOUNT.email,
-        role: "admin",
-      };
-
-      setUser(loggedInAdmin);
-
-      localStorage.setItem("agrinova_user", JSON.stringify(loggedInAdmin));
+  // Register a new farmer
+  async function register(farmerData) {
+    try {
+      const response = await apiRequest("/farmers/self-register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          full_name: farmerData.name.trim(),
+          phone_number: farmerData.phone.trim(),
+          preferred_language: farmerData.language || "rw",
+        }),
+      });
 
       return {
         success: true,
-        role: "admin",
+        farmer: response,
+        message: "Registration successful. Please verify your phone number.",
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message,
       };
     }
+  }
 
-    // Check registered farmer accounts
-    const farmer = farmers.find(
-      (item) =>
-        (item.email?.toLowerCase() === enteredIdentifier ||
-          item.phone === identifier.trim()) &&
-        item.password === password,
-    );
+  // Send OTP
+  async function sendOtp(phoneNumber) {
+    try {
+      const response = await apiRequest("/farmers/send-otp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          phone_number: phoneNumber,
+        }),
+      });
 
-    if (farmer) {
+      return {
+        success: true,
+        response,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
+  }
+
+  // Login administrator or farmer
+  async function login(identifier, password) {
+    const enteredIdentifier = identifier.trim();
+
+    // ADMIN LOGIN
+    // An email address identifies an administrator login attempt.
+    if (enteredIdentifier.includes("@")) {
+      try {
+        const response = await apiRequest("/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            email: enteredIdentifier.toLowerCase(),
+            password,
+          }),
+        });
+
+        const adminData = response?.admin;
+        const accessToken = response?.access_token;
+
+        if (!adminData || !accessToken) {
+          throw new Error("Invalid administrator login response.");
+        }
+
+        if (!adminData.is_active) {
+          throw new Error("This administrator account is inactive.");
+        }
+
+        const loggedInAdmin = {
+          id: adminData.admin_id,
+          adminId: adminData.admin_id,
+          name: adminData.full_name,
+          email: adminData.email,
+          isActive: adminData.is_active,
+          role: "admin",
+        };
+
+        saveUser(loggedInAdmin, accessToken);
+
+        return {
+          success: true,
+          role: "admin",
+          backendResponse: response,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          message: error.message || "Administrator login failed.",
+        };
+      }
+    }
+
+    // FARMER LOGIN
+    try {
+      const response = await apiRequest("/farmers/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          phone_number: enteredIdentifier,
+          pin: password,
+        }),
+      });
+
+      const farmerData = response?.data;
+      const accessToken = response?.access_token;
+
+      if (!farmerData || !accessToken) {
+        throw new Error("Invalid farmer login response from backend.");
+      }
+
       const loggedInFarmer = {
-        id: farmer.id,
-        name: farmer.name,
-        email: farmer.email,
-        phone: farmer.phone,
+        id: farmerData.farmer_id,
+        farmerId: farmerData.farmer_id,
+        name: farmerData.full_name,
+        phone: farmerData.phone_number,
+        preferredLanguage: farmerData.preferred_language,
+        phoneVerified: farmerData.phone_verified,
+        isActive: farmerData.is_active,
         role: "farmer",
       };
 
-      setUser(loggedInFarmer);
-
-      localStorage.setItem("agrinova_user", JSON.stringify(loggedInFarmer));
+      saveUser(loggedInFarmer, accessToken);
 
       return {
         success: true,
         role: "farmer",
+        backendResponse: response,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message || "Farmer login failed.",
       };
     }
-
-    return {
-      success: false,
-      message: "Incorrect email/phone number or password.",
-    };
   }
 
   // Logout
-  function logout() {
-    setUser(null);
-    localStorage.removeItem("agrinova_user");
+  async function logout() {
+    try {
+      // Ask the backend to invalidate the current session/token.
+      if (localStorage.getItem("agrinova_access_token")) {
+        await apiRequest("/auth/logout", {
+          method: "POST",
+        });
+      }
+    } catch (error) {
+      console.error("Backend logout error:", error);
+    } finally {
+      // Always clear the local session, even if the API request fails.
+      setUser(null);
+      localStorage.removeItem("agrinova_user");
+      localStorage.removeItem("agrinova_access_token");
+    }
   }
 
   return (
@@ -143,7 +208,9 @@ export function AuthProvider({ children }) {
       value={{
         user,
         farmers,
+        setFarmers,
         register,
+        sendOtp,
         login,
         logout,
       }}

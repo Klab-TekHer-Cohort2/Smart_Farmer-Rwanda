@@ -137,3 +137,20 @@
 .fd-advisory-title-row h4 { margin:0; }
 .fd-crop-table { min-width:850px; }
 @media(max-width:720px) { .fd-quick-actions { align-items:stretch; } .fd-quick-actions button { flex:1 1 100%; } .fd-entry-form { padding:14px; } .fd-record-card { align-items:flex-start; flex-wrap:wrap; } .fd-advisory-title-row { align-items:flex-start; } }
+.fd-language-selector select {
+  border: 1px solid #dce6dc;
+  background: #ffffff;
+  color: #294333;
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+  max-width: 155px;
+}
+
+.fd-language-selector select:focus {
+  border-color: #39834d;
+  box-shadow: 0 0 0 2px rgba(57, 131, 77, 0.12);
+}

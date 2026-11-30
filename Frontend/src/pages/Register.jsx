@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-
+import { useAuth } from "../context/AuthContext";
 import { ArrowLeft, Eye, EyeOff, Leaf } from "lucide-react";
 
 import "../styles/Public.css";
@@ -81,27 +81,30 @@ const translations = {
 };
 
 export default function Register() {
+  // Connect to the backend functions
+  const { register, sendOtp } = useAuth();
+
+  // Registration form information
   const [form, setForm] = useState({
     name: "",
     phone: "",
     email: "",
     language: "rw",
-    password: "",
-    confirmPassword: "",
   });
 
-  const [showPassword, setShowPassword] = useState(false);
+  // Form messages
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  // Use the shared language preference.
-  // Kinyarwanda is the default for first-time visitors.
+  // Loading state while communicating with backend
+  const [submitting, setSubmitting] = useState(false);
+
+  // Language preference
   const [language, setLanguage] = useState(
     () => localStorage.getItem("agrinova-language") || "rw",
   );
 
   const t = translations[language] || translations.rw;
-
   function changeLanguage(event) {
     const selectedLanguage = event.target.value;
 
@@ -130,23 +133,46 @@ export default function Register() {
     setMessage("");
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     setMessage("");
     setError("");
 
-    if (form.password.length < 8) {
-      setError(t.passwordError);
-      return;
-    }
+    setSubmitting(true);
 
-    if (form.password !== form.confirmPassword) {
-      setError(t.mismatchError);
-      return;
-    }
+    try {
+      // First: register the farmer in the backend
+      const registration = await register(form);
 
-    setMessage(t.success);
+      if (!registration.success) {
+        setError(registration.message);
+        return;
+      }
+
+      // Second: request an OTP for the registered phone number
+      const otpResult = await sendOtp(form.phone.trim());
+
+      if (!otpResult.success) {
+        setMessage(
+          "Your account was registered, but we could not send the OTP. Please try requesting it again.",
+        );
+
+        console.error("OTP request failed:", otpResult.message);
+        return;
+      }
+
+      setMessage(
+        "Registration successful! An OTP has been requested for your phone number. Continue to PIN setup.",
+      );
+
+      console.log("Farmer registration response:", registration.farmer);
+      console.log("OTP request response:", otpResult.response);
+    } catch (error) {
+      setError(error.message || "Something went wrong.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -257,47 +283,13 @@ export default function Register() {
               <option value="en">🇬🇧 English</option>
             </select>
 
-            <label htmlFor="register-password">{t.password}</label>
-
-            <div className="password-field">
-              <input
-                id="register-password"
-                name="password"
-                type={showPassword ? "text" : "password"}
-                value={form.password}
-                onChange={updateField}
-                placeholder={t.passwordPlaceholder}
-                autoComplete="new-password"
-                required
-              />
-
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword((current) => !current)}
-                aria-label={showPassword ? t.hidePassword : t.showPassword}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-
-            <label htmlFor="register-confirm-password">
-              {t.confirmPassword}
-            </label>
-
-            <input
-              id="register-confirm-password"
-              name="confirmPassword"
-              type="password"
-              value={form.confirmPassword}
-              onChange={updateField}
-              placeholder={t.confirmPlaceholder}
-              autoComplete="new-password"
-              required
-            />
-
-            <button className="button auth-submit" type="submit">
-              {t.submit}
+            
+            <button
+              className="button auth-submit"
+              type="submit"
+              disabled={submitting}
+            >
+              {submitting ? "Please wait..." : t.submit}
             </button>
           </form>
 

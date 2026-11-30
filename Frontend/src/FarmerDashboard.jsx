@@ -1,5 +1,7 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "./context/AuthContext";
+import { apiRequest } from "./services/api";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Sprout,
   LayoutDashboard,
@@ -193,6 +195,24 @@ const translations = {
     "Water management": "Imicungire y'amazi",
     "Pest and disease": "Udukoko n'indwara",
     "Harvest and storage": "Gusarura no kubika umusaruro",
+    "Farmer Portal": "Urubuga rw'Umuhinzi",
+    "Farmer account": "Konti y'umuhinzi",
+    "Farmer navigation": "Imiyoborere y'umuhinzi",
+    "Need help?": "Ukeneye ubufasha?",
+    "Contact your local agricultural officer.":
+      "Vugana n'umukozi ushinzwe ubuhinzi mu karere kawe.",
+    "Log out": "Sohoka",
+    "Logging out...": "Turimo gusohoka...",
+    Notifications: "Ubutumwa",
+    "Innovating Agriculture, Empowering Farmers.":
+      "Guteza imbere ubuhinzi no guha imbaraga abahinzi.",
+    Overview: "Incamake",
+    "My Parcels": "Amasambu yanjye",
+    Weather: "Iteganyagihe",
+    "Crop Recommendations": "Inama ku bihingwa",
+    "Received Advisory": "Inama nahawe",
+    "AI Assistant": "Umufasha wa AI",
+    Profile: "Umwirondoro",
   },
 };
 
@@ -202,36 +222,13 @@ function translate(value, language) {
 }
 
 const initialFarmer = {
-  name: "Jean Baptiste",
-  phone: "+250 788 000 000",
+  name: "",
+  phone: "",
   language: "Kinyarwanda",
-  district: "Huye",
-  memberSince: "September 2026",
+  district: "Not provided",
+  memberSince: "Not available",
 };
-const initialParcels = [
-  {
-    id: "PCL-001",
-    upi: "DEMO-UPI-001",
-    name: "Main farm",
-    district: "Huye",
-    sector: "Ngoma",
-    cell: "Rukira",
-    area: "0.8",
-    soil: "Clay loam",
-    status: "Verified",
-  },
-  {
-    id: "PCL-002",
-    upi: "DEMO-UPI-002",
-    name: "Lower field",
-    district: "Huye",
-    sector: "Ngoma",
-    cell: "Rukira",
-    area: "0.4",
-    soil: "Not available",
-    status: "Pending review",
-  },
-];
+const initialParcels = [];
 const initialRecommendations = [
   {
     id: "REC-001",
@@ -306,21 +303,32 @@ function Field({ label, children }) {
 }
 
 export default function FarmerDashboard() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState("");
   const [language, setLanguage] = useState(
     () => localStorage.getItem("agrinova-language") || "rw",
   );
 
-  const t = (text) => translate(text, language);
+  const t = (text) => {
+    if (language === "en") return text;
 
-  function changeLanguage(nextLanguage) {
-    setLanguage(nextLanguage);
-    localStorage.setItem("agrinova-language", nextLanguage);
+    return translations.rw[text] || text;
+  };
 
-    setProfile((old) => ({
-      ...old,
-      language: nextLanguage === "rw" ? "Kinyarwanda" : "English",
+  const changeLanguage = (newLanguage) => {
+    setLanguage(newLanguage);
+
+    localStorage.setItem("agrinova-language", newLanguage);
+
+    setProfile((current) => ({
+      ...current,
+      language: newLanguage,
     }));
-  }
+  };
   const [page, setPage] = useState("overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [profile, setProfile] = useState(initialFarmer);
@@ -328,16 +336,26 @@ export default function FarmerDashboard() {
   const [parcels, setParcels] = useState(initialParcels);
   const [parcelSearch, setParcelSearch] = useState("");
   const [parcelFormOpen, setParcelFormOpen] = useState(false);
+
+  const [parcelSaving, setParcelSaving] = useState(false);
+  const [parcelError, setParcelError] = useState("");
+  const [parcelLoading, setParcelsLoading] = useState(true);
+
   const [parcelForm, setParcelForm] = useState({
     name: "",
     upi: "",
     district: "",
     sector: "",
     cell: "",
+    village: "",
     area: "",
     soil: "",
   });
-  const [weatherParcel, setWeatherParcel] = useState("PCL-001");
+
+  const [weatherParcel, setWeatherParcel] = useState("");
+  const [weatherData, setWeatherData] = useState(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherError, setWeatherError] = useState("");
   const [recommendations] = useState(initialRecommendations);
   const [requests, setRequests] = useState([]);
   const [requestOpen, setRequestOpen] = useState(false);
@@ -378,6 +396,127 @@ export default function FarmerDashboard() {
       text: "Hello! I am the AgriNova assistant prototype. This demonstration is not connected to an AI model or live farm data yet.",
     },
   ]);
+  useEffect(() => {
+    async function loadFarmerProfile() {
+      try {
+        setProfileLoading(true);
+        setProfileError("");
+
+        const farmer = await apiRequest("/farmers/me");
+        console.log("Farmer profile from backend:", farmer);
+        console.log("Preferred language:", farmer.preferred_language);
+        const farmerLanguage =
+          farmer.preferred_language === "rw" ? "Kinyarwanda" : "English";
+
+        setProfile({
+          name: farmer.full_name || "",
+          phone: farmer.phone_number || "",
+          language: farmerLanguage,
+          district: "Not provided",
+          memberSince: "Not available",
+        });
+
+        // Use the language saved in the farmer's account
+        setLanguage(farmer.preferred_language || "rw");
+        localStorage.setItem(
+          "agrinova-language",
+          farmer.preferred_language || "rw",
+        );
+      } catch (error) {
+        setProfileError(error.message);
+      } finally {
+        setProfileLoading(false);
+      }
+    }
+
+    if (user?.role === "farmer") {
+      loadFarmerProfile();
+    } else {
+      setProfileLoading(false);
+    }
+  }, [user?.role, user?.id]);
+
+  useEffect(() => {
+    async function loadParcels() {
+      try {
+        setParcelsLoading(true);
+        setParcelError("");
+
+        const response = await apiRequest("/parcels/me");
+
+        const loadedParcels = (response.data || []).map((item) => ({
+          id: item.parcel_id,
+          name: item.parcel_name || "",
+          upi: item.upi,
+          district: item.district,
+          sector: item.sector,
+          cell: item.cell,
+          village: item.village,
+          area: item.area_hectares ?? "",
+          soil: "Not provided",
+          status: item.location_precision || "Not available",
+          latitude: item.latitude,
+          longitude: item.longitude,
+        }));
+
+        setParcels(loadedParcels);
+
+        if (loadedParcels.length > 0) {
+          setWeatherParcel(loadedParcels[0].id);
+        }
+      } catch (error) {
+        console.error("Could not load parcels:", error);
+        setParcelError(error.message || "Could not load your parcels.");
+      } finally {
+        setParcelsLoading(false);
+      }
+    }
+
+    loadParcels();
+  }, []);
+  useEffect(() => {
+    if (parcels.length > 0) {
+      const parcelExists = parcels.some(
+        (parcel) => parcel.id === weatherParcel,
+      );
+
+      if (!parcelExists) {
+        setWeatherParcel(parcels[0].id);
+      }
+    } else {
+      setWeatherParcel("");
+    }
+  }, [parcels, weatherParcel]);
+
+  useEffect(() => {
+    if (!weatherParcel) {
+      setWeatherData(null);
+      return;
+    }
+
+    const fetchWeather = async () => {
+      try {
+        setWeatherLoading(true);
+        setWeatherError("");
+
+        const response = await apiRequest(`/weather/${weatherParcel}`);
+
+        console.log("Weather API response:", response);
+
+        setWeatherData(response);
+      } catch (error) {
+        console.error("Weather fetching error:", error);
+
+        setWeatherError(error.message || "Unable to load weather information.");
+
+        setWeatherData(null);
+      } finally {
+        setWeatherLoading(false);
+      }
+    };
+
+    fetchWeather();
+  }, [weatherParcel]);
 
   const filteredParcels = useMemo(
     () =>
@@ -398,29 +537,165 @@ export default function FarmerDashboard() {
     setMenuOpen(false);
   };
 
-  function saveParcel(e) {
+  async function handleLogout() {
+    try {
+      setLoggingOut(true);
+      await logout();
+      navigate("/login", { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  async function saveParcel(e) {
     e.preventDefault();
-    const p = {
-      ...parcelForm,
-      id: `PCL-${String(parcels.length + 1).padStart(3, "0")}`,
-      status: "Pending review",
-      soil: parcelForm.soil || "Not provided",
-    };
-    setParcels((old) => [...old, p]);
-    setWeatherParcel(p.id);
-    setRequestForm((old) => ({ ...old, parcelId: p.id }));
-    setCropForm((old) => ({ ...old, parcelId: p.id }));
-    setAdvisoryForm((old) => ({ ...old, parcelId: p.id }));
-    setParcelForm({
-      name: "",
-      upi: "",
-      district: "",
-      sector: "",
-      cell: "",
-      area: "",
-      soil: "",
-    });
-    setParcelFormOpen(false);
+
+    try {
+      setParcelSaving(true);
+      setParcelError("");
+
+      const payload = {
+        upi: parcelForm.upi.trim(),
+        parcel_name: parcelForm.name.trim() || null,
+        district: parcelForm.district.trim(),
+        sector: parcelForm.sector.trim(),
+        cell: parcelForm.cell.trim(),
+        village: parcelForm.village.trim(),
+        area_hectares: parcelForm.area ? Number(parcelForm.area) : null,
+      };
+
+      const response = await apiRequest("/parcels/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const savedParcel = response.data;
+
+      const p = {
+        id: savedParcel.parcel_id,
+        name: savedParcel.parcel_name || "Unnamed parcel",
+        upi: savedParcel.upi,
+        district: savedParcel.district,
+        sector: savedParcel.sector,
+        cell: savedParcel.cell,
+        village: savedParcel.village,
+        area: savedParcel.area_hectares ?? "",
+        soil: "Not provided",
+        status: savedParcel.location_precision || "Not available",
+        latitude: savedParcel.latitude,
+        longitude: savedParcel.longitude,
+      };
+
+      setParcels((old) => [...old, p]);
+
+      setWeatherParcel(p.id);
+
+      setRequestForm((old) => ({
+        ...old,
+        parcelId: p.id,
+      }));
+
+      setCropForm((old) => ({
+        ...old,
+        parcelId: p.id,
+      }));
+
+      setAdvisoryForm((old) => ({
+        ...old,
+        parcelId: p.id,
+      }));
+
+      setParcelForm({
+        name: "",
+        upi: "",
+        district: "",
+        sector: "",
+        cell: "",
+        village: "",
+        area: "",
+        soil: "",
+      });
+
+      setParcelFormOpen(false);
+    } catch (error) {
+      console.error("Parcel registration failed:", error);
+
+      // Check whether the backend actually saved the parcel.
+      try {
+        const response = await apiRequest("/parcels/me");
+
+        const loadedParcels = (response.data || []).map((item) => ({
+          id: item.parcel_id,
+          name: item.parcel_name || "Unnamed parcel",
+          upi: item.upi,
+          district: item.district,
+          sector: item.sector,
+          cell: item.cell,
+          village: item.village,
+          area: item.area_hectares ?? "",
+          soil: "Not provided",
+          status: item.location_precision || "Not available",
+          latitude: item.latitude,
+          longitude: item.longitude,
+        }));
+
+        setParcels(loadedParcels);
+
+        // Check whether the submitted UPI exists in the database.
+        const savedParcel = loadedParcels.find(
+          (item) =>
+            item.upi?.trim().toUpperCase() ===
+            parcelForm.upi.trim().toUpperCase(),
+        );
+
+        if (savedParcel) {
+          setParcelError("");
+          setParcelFormOpen(false);
+
+          setWeatherParcel(savedParcel.id);
+
+          setRequestForm((old) => ({
+            ...old,
+            parcelId: savedParcel.id,
+          }));
+
+          setCropForm((old) => ({
+            ...old,
+            parcelId: savedParcel.id,
+          }));
+
+          setAdvisoryForm((old) => ({
+            ...old,
+            parcelId: savedParcel.id,
+          }));
+
+          setParcelForm({
+            name: "",
+            upi: "",
+            district: "",
+            sector: "",
+            cell: "",
+            village: "",
+            area: "",
+            soil: "",
+          });
+        } else {
+          setParcelError(
+            error.message || "Could not register parcel. Please try again.",
+          );
+        }
+      } catch (refreshError) {
+        console.error("Could not refresh parcels:", refreshError);
+        setParcelError(
+          "Could not confirm parcel registration. Please check your parcel list before trying again.",
+        );
+      }
+    } finally {
+      setParcelSaving(false);
+    }
   }
   function submitRequest(e) {
     e.preventDefault();
@@ -487,11 +762,14 @@ export default function FarmerDashboard() {
       <>
         <section className="fd-welcome">
           <div>
-            <span className="fd-eyebrow">FARMER SPACE</span>
-            <h2>Welcome back, {profile.name.split(" ")[0]}!</h2>
+            <span className="fd-eyebrow">{t("FARMER SPACE")}</span>
+            <h2>
+              {t("Welcome back")}, {profile.name.split(" ")[0]}!
+            </h2>
             <p>
-              Manage your parcels, record your crops and follow agricultural
-              information for your farm.
+              {t(
+                "Manage your parcels, record your crops and follow agricultural information for your farm.",
+              )}
             </p>
           </div>
           <div className="fd-welcome-icon">
@@ -504,7 +782,7 @@ export default function FarmerDashboard() {
               <MapPinned />
             </span>
             <div>
-              <small>My parcels</small>
+              <small>{t("My parcels")}</small>
               <strong>{parcels.length}</strong>
               <span>In this demo</span>
             </div>
@@ -514,7 +792,7 @@ export default function FarmerDashboard() {
               <Wheat />
             </span>
             <div>
-              <small>Crop records</small>
+              <small>{t("Crop records")}</small>
               <strong>{crops.length}</strong>
               <span>Recorded crops</span>
             </div>
@@ -524,7 +802,7 @@ export default function FarmerDashboard() {
               <Sprout />
             </span>
             <div>
-              <small>Crop assessments</small>
+              <small>{t("Crop assessments")}</small>
               <strong>{recommendations.length + requests.length}</strong>
               <span>Records and requests</span>
             </div>
@@ -534,7 +812,7 @@ export default function FarmerDashboard() {
               <PackageCheck />
             </span>
             <div>
-              <small>Received advisories</small>
+              <small>{t("Received advisories")}</small>
               <strong>{advisories.length}</strong>
               <span>Demo records</span>
             </div>
@@ -658,7 +936,10 @@ export default function FarmerDashboard() {
         <div className="fd-panel-heading">
           <div>
             <h3>My Parcels</h3>
-            <p>Register and manage parcels associated with your account.</p>
+            <p>
+              Enter your parcel's administrative location. You do not need to
+              enter GPS coordinates.
+            </p>
           </div>
           <button
             className="fd-primary-button"
@@ -713,12 +994,25 @@ export default function FarmerDashboard() {
                   }
                 />
               </Field>
-              <Field label="Cell">
+              <Field label="Cell *">
                 <input
                   value={parcelForm.cell}
                   onChange={(e) =>
                     setParcelForm({ ...parcelForm, cell: e.target.value })
                   }
+                />
+              </Field>
+              <Field label="Village *">
+                <input
+                  required
+                  value={parcelForm.village}
+                  onChange={(e) =>
+                    setParcelForm({
+                      ...parcelForm,
+                      village: e.target.value,
+                    })
+                  }
+                  placeholder="Enter village"
                 />
               </Field>
               <Field label="Area (hectares) *">
@@ -744,17 +1038,17 @@ export default function FarmerDashboard() {
               </Field>
             </div>
             <div className="fd-form-actions">
-              <button className="fd-primary-button">Save parcel</button>
               <button
-                type="button"
-                className="fd-secondary-button"
-                onClick={() => setParcelFormOpen(false)}
+                type="submit"
+                className="fd-primary-button"
+                disabled={parcelSaving}
               >
-                Cancel
+                {parcelSaving ? "Saving..." : "Save parcel"}
               </button>
             </div>
           </form>
         )}
+
         <label className="fd-search">
           <Search size={17} />
           <input
@@ -776,6 +1070,13 @@ export default function FarmerDashboard() {
               </tr>
             </thead>
             <tbody>
+              {parcelLoading && (
+                <tr>
+                  <td colSpan="6" className="fd-empty">
+                    Loading your parcels...
+                  </td>
+                </tr>
+              )}
               {filteredParcels.map((p) => (
                 <tr key={p.id}>
                   <td>
@@ -815,16 +1116,22 @@ export default function FarmerDashboard() {
   }
 
   function weatherPage() {
+    const currentWeather = weatherData?.weather?.current;
+    const dailyWeather = weatherData?.weather?.daily;
+
+    const forecastDays = dailyWeather?.time || [];
+
     return (
       <>
         <section className="fd-panel">
           <div className="fd-panel-heading">
             <div>
               <h3>Parcel weather</h3>
-              <p>Select a registered parcel to view its weather area.</p>
+              <p>Select a registered parcel to view its weather information.</p>
             </div>
             <CloudSun size={22} />
           </div>
+
           {parcels.length ? (
             <Field label="Select parcel">
               <select
@@ -841,80 +1148,184 @@ export default function FarmerDashboard() {
           ) : (
             <p>Register a parcel first.</p>
           )}
+
           <div className="fd-weather-card fd-weather-card-spaced">
             <div>
               <span className="fd-eyebrow">SELECTED FARM LOCATION</span>
+
               <h3>{selectedParcel?.name || "No parcel selected"}</h3>
+
               <p>
                 {selectedParcel
                   ? `${selectedParcel.cell || ""}, ${selectedParcel.sector}, ${selectedParcel.district}, Rwanda`
-                  : "Add a parcel to continue."}{" "}
-                Weather will be requested using this parcel's location after the
-                weather API is connected.
+                  : "Add a parcel to continue."}
               </p>
+
               <div className="fd-weather-location">
                 <MapPin size={16} />
                 {selectedParcel?.district || "Location unavailable"}, Rwanda
               </div>
             </div>
+
             <CloudSun size={76} strokeWidth={1.2} />
           </div>
         </section>
+
+        {weatherLoading && (
+          <div className="fd-notice">
+            <CloudSun size={18} />
+            <p>Loading weather information for your parcel...</p>
+          </div>
+        )}
+
+        {weatherError && (
+          <div className="fd-notice">
+            <AlertCircle size={18} />
+            <p>{weatherError}</p>
+          </div>
+        )}
+
         <div className="fd-stat-grid fd-weather-stats">
           <article className="fd-stat-card">
             <span className="fd-stat-icon amber">
               <ThermometerSun />
             </span>
+
             <div>
               <small>Temperature</small>
-              <strong>-- °C</strong>
-              <span>Live data not connected</span>
+
+              <strong>
+                {currentWeather?.temperature_2m != null
+                  ? `${currentWeather.temperature_2m} °C`
+                  : "-- °C"}
+              </strong>
+
+              <span>
+                {currentWeather?.apparent_temperature != null
+                  ? `Feels like ${currentWeather.apparent_temperature} °C`
+                  : "Current temperature"}
+              </span>
             </div>
           </article>
+
           <article className="fd-stat-card">
             <span className="fd-stat-icon blue">
               <Droplets />
             </span>
+
             <div>
               <small>Rainfall</small>
-              <strong>-- mm</strong>
-              <span>Live data not connected</span>
+
+              <strong>
+                {currentWeather?.precipitation != null
+                  ? `${currentWeather.precipitation} mm`
+                  : "-- mm"}
+              </strong>
+
+              <span>Current precipitation</span>
             </div>
           </article>
+
           <article className="fd-stat-card">
             <span className="fd-stat-icon green">
               <Wind />
             </span>
+
             <div>
               <small>Wind</small>
-              <strong>-- km/h</strong>
-              <span>Live data not connected</span>
+
+              <strong>
+                {currentWeather?.wind_speed_10m != null
+                  ? `${currentWeather.wind_speed_10m} km/h`
+                  : "-- km/h"}
+              </strong>
+
+              <span>Current wind speed</span>
             </div>
           </article>
         </div>
+
         <section className="fd-panel">
           <div className="fd-panel-heading">
             <div>
               <h3>Forecast and weather alerts</h3>
-              <p>Forecast timeline for the selected parcel</p>
+              <p>Seven-day forecast for the selected parcel</p>
             </div>
           </div>
-          <div className="fd-empty-state">
-            <CloudSun size={28} />
-            <strong>Waiting for weather connection</strong>
-            <span>
-              After API integration, this area will show forecast dates,
-              rainfall, temperature and relevant alerts for this parcel.
-            </span>
-          </div>
+
+          {forecastDays.length > 0 ? (
+            <div className="fd-card-list">
+              {forecastDays.map((day, index) => (
+                <article className="fd-record-card" key={day}>
+                  <div className="fd-record-icon">
+                    <CloudSun />
+                  </div>
+
+                  <div className="fd-grow">
+                    <strong>
+                      {new Date(`${day}T00:00:00`).toLocaleDateString("en", {
+                        weekday: "long",
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </strong>
+
+                    <small>
+                      Temperature:{" "}
+                      {dailyWeather.temperature_2m_min?.[index] ?? "--"} °C
+                      {" – "}
+                      {dailyWeather.temperature_2m_max?.[index] ?? "--"} °C
+                    </small>
+
+                    <small>
+                      Rainfall:{" "}
+                      {dailyWeather.precipitation_sum?.[index] ?? "--"} mm
+                    </small>
+
+                    <small>
+                      Rain probability:{" "}
+                      {dailyWeather.precipitation_probability_max?.[index] ??
+                        "--"}
+                      %
+                    </small>
+
+                    <small>
+                      Maximum wind:{" "}
+                      {dailyWeather.wind_speed_10m_max?.[index] ?? "--"} km/h
+                    </small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="fd-empty-state">
+              <CloudSun size={28} />
+
+              <strong>
+                {weatherLoading
+                  ? "Loading forecast..."
+                  : "Forecast unavailable"}
+              </strong>
+
+              <span>
+                {weatherError
+                  ? "We could not retrieve the forecast. Please try again."
+                  : "Forecast information will appear here when available."}
+              </span>
+            </div>
+          )}
         </section>
-        <div className="fd-notice">
-          <AlertCircle size={18} />
-          <p>
-            No live forecast values are being presented as real weather. The
-            selected parcel location is ready for backend integration.
-          </p>
-        </div>
+
+        {weatherData && (
+          <div className="fd-notice">
+            <AlertCircle size={18} />
+            <p>
+              Weather information provided by{" "}
+              {weatherData.source || "the weather service"}. Forecast values are
+              estimates and may change.
+            </p>
+          </div>
+        )}
       </>
     );
   }
@@ -1433,13 +1844,21 @@ export default function FarmerDashboard() {
   function profilePage() {
     return (
       <section className="fd-panel fd-profile-panel">
+        {profileLoading && <p>Loading your profile information...</p>}
+
+        {profileError && (
+          <div className="fd-notice">
+            <AlertCircle size={18} />
+            <p>Could not load your profile: {profileError}</p>
+          </div>
+        )}
         <div className="fd-panel-heading">
           <div>
-            <h3>My Profile</h3>
-            <p>View and update your basic account details.</p>
+            <h3>{t("My Profile")}</h3>
+            <p>{t("View and update your basic account details.")}</p>
+            <UserRound size={28} />
           </div>
-          <UserRound size={28} />
-        </div>
+                  </div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -1447,7 +1866,7 @@ export default function FarmerDashboard() {
           }}
         >
           <div className="fd-form-grid">
-            <Field label="Full name">
+            <Field label={t("Full name")}>
               <input
                 value={profile.name}
                 onChange={(e) => {
@@ -1456,7 +1875,7 @@ export default function FarmerDashboard() {
                 }}
               />
             </Field>
-            <Field label="Phone number">
+            <Field label={t("Phone number")}>
               <input
                 value={profile.phone}
                 onChange={(e) => {
@@ -1465,19 +1884,19 @@ export default function FarmerDashboard() {
                 }}
               />
             </Field>
-            <Field label="Preferred language">
+            <Field label={t("Preferred language")}>
               <select
-                value={profile.language}
+                value={language}
                 onChange={(e) => {
-                  setProfile({ ...profile, language: e.target.value });
+                  changeLanguage(e.target.value);
                   setProfileSaved(false);
                 }}
               >
-                <option>English</option>
-                <option>Kinyarwanda</option>
+                <option value="rw">🇷🇼 Kinyarwanda</option>
+                <option value="en">🇬🇧 English</option>
               </select>
             </Field>
-            <Field label="District">
+            <Field label={t("District")}>
               <input
                 value={profile.district}
                 onChange={(e) => {
@@ -1488,11 +1907,11 @@ export default function FarmerDashboard() {
             </Field>
           </div>
           <p className="fd-profile-meta">Member since {profile.memberSince}</p>
-          <button className="fd-primary-button">Save changes</button>
+          <button className="fd-primary-button">{t("Save changes")}</button>
           {profileSaved && (
             <span className="fd-saved">
-              <CheckCircle2 size={16} /> Changes saved in this demo session
-              only.
+              <CheckCircle2 size={16} />
+              {t("Changes saved in this demo session only.")}
             </span>
           )}
         </form>
@@ -1519,7 +1938,7 @@ export default function FarmerDashboard() {
           <Link to="/" className="brand-home-link">
             <div>
               <h2>AgriNova</h2>
-              <span>Farmer Portal</span>
+              <span>{t("Farmer Portal")}</span>
             </div>
           </Link>
           <button className="fd-close-menu" onClick={() => setMenuOpen(false)}>
@@ -1536,11 +1955,11 @@ export default function FarmerDashboard() {
               .toUpperCase()}
           </div>
           <div>
-            <strong>{profile.name}</strong>
-            <small>Farmer account</small>
+            <strong>{t(pageTitle)}</strong>
+            <small>{t("Farmer account")}</small>
           </div>
         </div>
-        <nav className="fd-navigation" aria-label="Farmer navigation">
+        <nav className="fd-navigation" aria-label={t("Farmer navigation")}>
           {nav.map(([id, label, Icon]) => (
             <button
               key={id}
@@ -1548,7 +1967,7 @@ export default function FarmerDashboard() {
               onClick={() => go(id)}
             >
               <Icon size={19} />
-              <span>{label}</span>
+              <span>{t(label)}</span>
             </button>
           ))}
         </nav>
@@ -1556,19 +1975,17 @@ export default function FarmerDashboard() {
           <div className="fd-help">
             <CircleHelp size={19} />
             <div>
-              <strong>Need help?</strong>
-              <small>Contact your local agricultural officer.</small>
+              <strong>{t("Need help?")}</strong>
+              <small>{t("Contact your local agricultural officer.")}</small>
             </div>
           </div>
           <button
             className="fd-logout"
-            onClick={() =>
-              window.alert(
-                "Connect this action to the backend logout flow later.",
-              )
-            }
+            onClick={handleLogout}
+            disabled={loggingOut}
           >
-            <LogOut size={18} /> Log out
+            <LogOut size={18} />
+            {loggingOut ? t("Logging out...") : t("Log out")}
           </button>
         </div>
       </aside>
@@ -1593,9 +2010,22 @@ export default function FarmerDashboard() {
             <strong>{pageTitle}</strong>
           </div>
           <div className="fd-top-actions">
-            <button className="fd-icon-button" title="Notifications">
+            {/* Language selector */}
+            <div className="fd-language-selector">
+              <select
+                value={language}
+                onChange={(e) => changeLanguage(e.target.value)}
+                aria-label="Select dashboard language"
+              >
+                <option value="rw">🇷🇼 Kinyarwanda</option>
+                <option value="en">🇬🇧 English</option>
+              </select>
+            </div>
+
+            <button className="fd-icon-button" title={t("Notifications")}>
               <Bell size={19} />
             </button>
+
             <div className="fd-top-user">
               <div className="fd-avatar small">
                 {profile.name
@@ -1612,7 +2042,7 @@ export default function FarmerDashboard() {
         </header>
         <div className="fd-page-content">{content}</div>
         <footer className="fd-footer">
-          © 2026 AgriNova · Innovating Agriculture, Empowering Farmers.
+          © 2026 AgriNova · {t("Innovating Agriculture, Empowering Farmers.")}
         </footer>
       </main>
     </div>
