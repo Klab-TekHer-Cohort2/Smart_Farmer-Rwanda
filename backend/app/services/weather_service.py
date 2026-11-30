@@ -1,6 +1,9 @@
 
 import requests
+import logging
 
+
+logger = logging.getLogger(__name__)
 
 GEOCODING_API_URL = (
     "https://geocoding-api.open-meteo.com/v1/search"
@@ -48,17 +51,22 @@ def _request_json(url, params):
         ) from error
 
     except requests.exceptions.RequestException as error:
+        logger.exception(
+            "Open-Meteo request failed. Endpoint: %s",
+            url
+        )
         raise WeatherAPIError(
             "Unable to connect to the weather provider."
         ) from error
 
     except ValueError as error:
+        logger.exception(
+            "Open-Meteo returned invalid JSON. Endpoint: %s",
+            url
+        )
         raise WeatherAPIError(
             "The weather provider returned invalid JSON."
         ) from error
-
-
-
 def _same_location_name(value, expected):
     """Compare location names without case sensitivity."""
     return (
