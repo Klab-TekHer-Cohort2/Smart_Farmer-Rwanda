@@ -1,6 +1,10 @@
 
 import requests
+import logging
+from datetime import datetime, timedelta, timezone
+from app.database import get_database
 
+logger = logging.getLogger(__name__)
 
 GEOCODING_API_URL = (
     "https://geocoding-api.open-meteo.com/v1/search"
@@ -10,8 +14,16 @@ WEATHER_API_URL = (
     "https://api.open-meteo.com/v1/forecast"
 )
 
+WEATHER_CACHE_COLLECTION = "weather_cache"
+WEATHER_CACHE_MINUTES = 30
+WEATHER_CACHE_MAX_STALE_HOURS = 6
+
 
 class WeatherAPIError(Exception):
+    pass
+
+
+class WeatherRateLimited(WeatherAPIError):
     pass
 
 
@@ -27,11 +39,7 @@ def _request_json(url, params):
     """Make a safe request to an Open-Meteo endpoint."""
 
     try:
-        response = requests.get(
-            url,
-            params=params,
-            timeout=15
-        )
+        response = requests.get(url, params=params, timeout=15)
         response.raise_for_status()
         data = response.json()
 
@@ -47,18 +55,29 @@ def _request_json(url, params):
             "The weather service took too long to respond."
         ) from error
 
+    except requests.exceptions.HTTPError as error:
+        if error.response is not None and error.response.status_code == 429:
+            logger.warning("Open-Meteo rate limit reached.")
+            raise WeatherRateLimited(
+                "The weather provider rate limit was reached."
+            ) from error
+
+        logger.exception("Open-Meteo HTTP request failed. Endpoint: %s", url)
+        raise WeatherAPIError(
+            "Unable to connect to the weather provider."
+        ) from error
+
     except requests.exceptions.RequestException as error:
+        logger.exception("Open-Meteo request failed. Endpoint: %s", url)
         raise WeatherAPIError(
             "Unable to connect to the weather provider."
         ) from error
 
     except ValueError as error:
+        logger.exception("Open-Meteo returned invalid JSON. Endpoint: %s", url)
         raise WeatherAPIError(
             "The weather provider returned invalid JSON."
         ) from error
-
-
-
 def _same_location_name(value, expected):
     """Compare location names without case sensitivity."""
     return (
@@ -222,13 +241,60 @@ def get_location_coordinates(
 
 
 def get_weather(latitude, longitude):
-    """Retrieve current weather and a 7-day forecast."""
+    """Retrieve weather using a shared MongoDB cache."""
 
     if not (-90 <= latitude <= 90):
         raise ValueError("Invalid latitude.")
 
     if not (-180 <= longitude <= 180):
         raise ValueError("Invalid longitude.")
+
+    cache_key = f"{latitude:.5f}:{longitude:.5f}"
+    now = datetime.now(timezone.utc)
+
+    cache_collection = None
+    cached_record = None
+
+    # Cache failures must not prevent live weather retrieval.
+    try:
+        cache_collection = get_database()[WEATHER_CACHE_COLLECTION]
+        cached_record = cache_collection.find_one(
+            {"_id": cache_key},
+            {"_id": 0}
+        )
+    except Exception:
+        logger.exception("Unable to read weather cache.")
+
+    cached_data = None
+    cached_time = None
+
+    if cached_record:
+        cached_data = cached_record.get("data")
+        cached_time = cached_record.get("fetched_at")
+
+        if isinstance(cached_time, str):
+            try:
+                cached_time = datetime.fromisoformat(cached_time)
+            except ValueError:
+                cached_time = None
+
+        if isinstance(cached_time, datetime):
+            if cached_time.tzinfo is None:
+                cached_time = cached_time.replace(tzinfo=timezone.utc)
+
+    # Return fresh cached weather without contacting Open-Meteo.
+    if (
+        isinstance(cached_data, dict)
+        and isinstance(cached_time, datetime)
+        and now - cached_time < timedelta(minutes=WEATHER_CACHE_MINUTES)
+    ):
+        return {
+            **cached_data,
+            "_cache_metadata": {
+                "status": "cached",
+                "retrieved_at": cached_time.isoformat()
+            }
+        }
 
     params = {
         "latitude": latitude,
@@ -260,11 +326,57 @@ def get_weather(latitude, longitude):
         "precipitation_unit": "mm"
     }
 
-    data = _request_json(WEATHER_API_URL, params)
+    try:
+        data = _request_json(WEATHER_API_URL, params)
 
-    if not isinstance(data.get("current"), dict):
-        raise WeatherAPIError(
-            "Current weather information is unavailable."
-        )
+        if not isinstance(data.get("current"), dict):
+            raise WeatherAPIError(
+                "Current weather information is unavailable."
+            )
 
-    return data
+        # Save successful weather for reuse.
+        if cache_collection is not None:
+            try:
+                cache_collection.replace_one(
+                    {"_id": cache_key},
+                    {
+                        "_id": cache_key,
+                        "latitude": latitude,
+                        "longitude": longitude,
+                        "data": data,
+                        "fetched_at": now.isoformat()
+                    },
+                    upsert=True
+                )
+            except Exception:
+                logger.exception("Unable to save weather cache.")
+
+        return {
+            **data,
+            "_cache_metadata": {
+                "status": "live",
+                "retrieved_at": now.isoformat()
+            }
+        }
+
+    except (WeatherRateLimited, WeatherAPIError, WeatherAPITimeout):
+        # Use the last successful forecast only within six hours.
+        if (
+            isinstance(cached_data, dict)
+            and isinstance(cached_time, datetime)
+            and timedelta(0) <= now - cached_time
+            <= timedelta(hours=WEATHER_CACHE_MAX_STALE_HOURS)
+        ):
+            logger.warning(
+                "Using previously cached weather after provider failure."
+            )
+
+            return {
+                **cached_data,
+                "_cache_metadata": {
+                    "status": "stale_fallback",
+                    "retrieved_at": cached_time.isoformat()
+                }
+            }
+
+        raise
